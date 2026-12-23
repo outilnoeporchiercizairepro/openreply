@@ -28,6 +28,10 @@ x-app: &app
     ALLOWED_EMAILS: ${ALLOWED_EMAILS:?ALLOWED_EMAILS est obligatoire}
     COMMENT_DM_MAX_PER_HOUR: "80"
     DB_POOL_MAX: "4"
+    # Une campagne est créée toute seule pour chaque nouveau post (mot-clé lu
+    # dans la légende, guide lu sur le site). Vider SYNCHRO_COMPTE pour couper.
+    GUIDES_BASE_URL: https://ressources.lecockpit-business.fr
+    SYNCHRO_COMPTE: ${SYNCHRO_COMPTE-noe.porchier}
     CRON_BASE_URL: http://web:3000
   volumes:
     - secrets:/secrets:ro

@@ -2,6 +2,7 @@ import { createDMWorker } from "@/lib/queue/dm-worker";
 import { recordWorkerHeartbeat } from "@/lib/ops/worker-health";
 import { reconcileComments } from "@/lib/polling/comment-reconciler";
 import { attachPendingNextReels } from "@/lib/automation/attach-next-reel";
+import { synchroniserGuides } from "@/lib/automation/synchro-guides";
 import os from "node:os";
 
 const worker = createDMWorker();
@@ -37,6 +38,10 @@ async function poll() {
     if (attached.bound > 0 || attached.failedAccounts > 0) {
       console.log("[DM Worker] Next-reel attachment:", attached);
     }
+    // Un échec de la synchro ne doit pas empêcher le balayage des commentaires.
+    await synchroniserGuides().catch((error) =>
+      console.error("[Synchro] Échec :", error instanceof Error ? error.message : error)
+    );
     await reconcileComments();
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unknown error";
