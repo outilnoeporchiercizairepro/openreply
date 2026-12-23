@@ -64,7 +64,7 @@ services:
   postgres:
     image: postgres:16-alpine
     restart: unless-stopped
-    mem_limit: 192m
+    mem_limit: 112m
     command: ["postgres", "-c", "shared_buffers=32MB", "-c", "max_connections=30"]
     environment:
       POSTGRES_DB: openreply
@@ -85,7 +85,7 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
-    mem_limit: 64m
+    mem_limit: 48m
     command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
     volumes:
       - redisdata:/data
@@ -98,8 +98,8 @@ services:
 
   web:
     <<: *app
-    mem_limit: 400m
-    command: ["sh", "-c", ". /secrets/env.sh && npx prisma migrate deploy && NODE_OPTIONS=--max-old-space-size=224 exec node node_modules/next/dist/bin/next start"]
+    mem_limit: 320m
+    command: ["sh", "-c", ". /secrets/env.sh && npx prisma migrate deploy && NODE_OPTIONS=--max-old-space-size=176 exec node node_modules/next/dist/bin/next start"]
     networks: [interne, dokploy-network]
     depends_on:
       postgres:
@@ -117,8 +117,8 @@ services:
 
   worker:
     <<: *app
-    mem_limit: 320m
-    command: ["sh", "-c", ". /secrets/env.sh && NODE_OPTIONS=--max-old-space-size=160 exec node_modules/.bin/tsx worker/dm-worker.ts"]
+    mem_limit: 240m
+    command: ["sh", "-c", ". /secrets/env.sh && NODE_OPTIONS=--max-old-space-size=128 exec node_modules/.bin/tsx worker/dm-worker.ts"]
     depends_on:
       web:
         condition: service_healthy
