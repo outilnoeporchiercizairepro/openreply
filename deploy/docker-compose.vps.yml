@@ -1,7 +1,7 @@
 # OpenReply sur le VPS Dokploy (3,8 Go de RAM partagés avec n8n et Supabase).
 # Image compilée sur GitHub : rien n'est compilé sur le serveur.
-# Chaque service a un plafond de mémoire : en cas d'excès, c'est OpenReply qui
-# redémarre, jamais n8n ni ressources.lecockpit-business.fr.
+# Chaque service a un plafond de mémoire, et oom_score_adj: 1000 désigne OpenReply
+# comme premier à couper si le serveur manque de RAM (avant n8n et Supabase).
 #
 # Les secrets internes (session, chiffrement, cron, Postgres) sont générés au
 # premier démarrage dans le volume « secrets ». NE PAS supprimer ce volume :
@@ -14,6 +14,7 @@
 x-app: &app
   image: ${OPENREPLY_IMAGE:-ghcr.io/outilnoeporchiercizairepro/openreply:vps}
   restart: unless-stopped
+  oom_score_adj: 1000
   environment: &env
     NEXTAUTH_URL: ${NEXTAUTH_URL:-https://openreply.lecockpit-business.fr}
     REDIS_URL: redis://redis:6379
@@ -64,6 +65,7 @@ services:
   postgres:
     image: postgres:16-alpine
     restart: unless-stopped
+    oom_score_adj: 1000
     mem_limit: 112m
     command: ["postgres", "-c", "shared_buffers=32MB", "-c", "max_connections=30"]
     environment:
@@ -85,6 +87,7 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
+    oom_score_adj: 1000
     mem_limit: 48m
     command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
     volumes:
