@@ -1,0 +1,138 @@
+# OpenReply sur le VPS Dokploy (3,8 Go de RAM partagés avec n8n et Supabase).
+# Image compilée sur GitHub : rien n'est compilé sur le serveur.
+# Chaque service a un plafond de mémoire : en cas d'excès, c'est OpenReply qui
+# redémarre, jamais n8n ni ressources.lecockpit-business.fr.
+#
+# Les secrets internes (session, chiffrement, cron, Postgres) sont générés au
+# premier démarrage dans le volume « secrets ». NE PAS supprimer ce volume :
+# sans la clé de chiffrement, il faut reconnecter Instagram.
+#
+# À remplir dans Dokploy > Environment :
+#   INSTAGRAM_APP_SECRET, FACEBOOK_APP_SECRET, WEBHOOK_VERIFY_TOKEN,
+#   RESEND_API_KEY (ou EMAIL_SERVER), EMAIL_FROM, ALLOWED_EMAILS
+
+x-app: &app
+  image: ${OPENREPLY_IMAGE:-ghcr.io/outilnoeporchiercizairepro/openreply:vps}
+  restart: unless-stopped
+  environment: &env
+    NEXTAUTH_URL: ${NEXTAUTH_URL:-https://openreply.lecockpit-business.fr}
+    REDIS_URL: redis://redis:6379
+    META_GRAPH_API_VERSION: v25.0
+    INSTAGRAM_APP_ID: ${INSTAGRAM_APP_ID:-1751681612709220}
+    INSTAGRAM_APP_SECRET: ${INSTAGRAM_APP_SECRET:-}
+    FACEBOOK_APP_SECRET: ${FACEBOOK_APP_SECRET:-}
+    WEBHOOK_VERIFY_TOKEN: ${WEBHOOK_VERIFY_TOKEN:-}
+    RESEND_API_KEY: ${RESEND_API_KEY:-}
+    EMAIL_SERVER: ${EMAIL_SERVER:-}
+    EMAIL_FROM: ${EMAIL_FROM:-}
+    ALLOWED_EMAILS: ${ALLOWED_EMAILS:?ALLOWED_EMAILS est obligatoire}
+    COMMENT_DM_MAX_PER_HOUR: "80"
+    DB_POOL_MAX: "4"
+    CRON_BASE_URL: http://web:3000
+  volumes:
+    - secrets:/secrets:ro
+  networks: [interne]
+
+services:
+  secrets:
+    <<: *app
+    restart: "no"
+    mem_limit: 96m
+    volumes:
+      - secrets:/secrets
+    command:
+      - node
+      - -e
+      - |
+        const fs = require("fs"), c = require("crypto");
+        const f = "/secrets/env.sh";
+        if (!fs.existsSync(f)) {
+          const pg = c.randomBytes(24).toString("hex");
+          fs.writeFileSync("/secrets/pg_password", pg, { mode: 0o644 });
+          fs.writeFileSync(f, [
+            "export NEXTAUTH_SECRET=" + c.randomBytes(32).toString("hex"),
+            "export CRON_SECRET=" + c.randomBytes(32).toString("hex"),
+            "export ENCRYPTION_KEY=" + c.randomBytes(32).toString("hex"),
+            "export DATABASE_URL=postgresql://postgres:" + pg + "@postgres:5432/openreply",
+          ].join("\n") + "\n", { mode: 0o600 });
+        }
+
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    mem_limit: 192m
+    command: ["postgres", "-c", "shared_buffers=32MB", "-c", "max_connections=30"]
+    environment:
+      POSTGRES_DB: openreply
+      POSTGRES_PASSWORD_FILE: /secrets/pg_password
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - secrets:/secrets:ro
+    networks: [interne]
+    depends_on:
+      secrets:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d openreply"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    mem_limit: 64m
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    volumes:
+      - redisdata:/data
+    networks: [interne]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  web:
+    <<: *app
+    mem_limit: 400m
+    command: ["sh", "-c", ". /secrets/env.sh && npx prisma migrate deploy && NODE_OPTIONS=--max-old-space-size=224 exec node node_modules/next/dist/bin/next start"]
+    networks: [interne, dokploy-network]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      # Toute réponse HTTP suffit : /api/health répond 503 tant que le worker
+      # n'a pas donné signe de vie.
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3000/api/health').then(() => process.exit(0), () => process.exit(1))"]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+      start_period: 60s
+
+  worker:
+    <<: *app
+    mem_limit: 320m
+    command: ["sh", "-c", ". /secrets/env.sh && NODE_OPTIONS=--max-old-space-size=160 exec node_modules/.bin/tsx worker/dm-worker.ts"]
+    depends_on:
+      web:
+        condition: service_healthy
+
+  cron:
+    <<: *app
+    mem_limit: 32m
+    command: ["sh", "-c", ". /secrets/env.sh && exec sh scripts/cron.sh"]
+    depends_on:
+      web:
+        condition: service_healthy
+
+volumes:
+  secrets:
+  pgdata:
+  redisdata:
+
+networks:
+  interne:
+  dokploy-network:
+    external: true

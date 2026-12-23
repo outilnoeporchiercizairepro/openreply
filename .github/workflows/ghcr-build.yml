@@ -30,3 +30,31 @@ jobs:
             ghcr.io/${{ github.repository }}:vps
             ghcr.io/${{ github.repository }}:${{ github.sha }}
           labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
+
+  essai:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Démarrer la pile avec des valeurs factices
+        env:
+          OPENREPLY_IMAGE: ghcr.io/${{ github.repository }}:${{ github.sha }}
+          ALLOWED_EMAILS: essai@example.com
+          EMAIL_FROM: essai@example.com
+          WEBHOOK_VERIFY_TOKEN: essai
+          INSTAGRAM_APP_SECRET: essai
+          FACEBOOK_APP_SECRET: essai
+        run: |
+          docker network create dokploy-network
+          C="docker compose -p essai -f deploy/docker-compose.vps.yml"
+          $C up -d --wait --wait-timeout 180 web worker cron || { $C ps -a; $C logs --tail 60; exit 1; }
+          sleep 75
+          $C exec -T web node -e "(async()=>{const h=await fetch('http://localhost:3000/api/health');console.log('SANTE',h.status,await h.text());const w=await fetch('http://localhost:3000/api/webhook?hub.mode=subscribe&hub.verify_token=essai&hub.challenge=42');console.log('WEBHOOK',w.status,await w.text());for(const p of ['login','privacy','terms','data-deletion']){const r=await fetch('http://localhost:3000/'+p);console.log(p,r.status)}if(h.status!==200)process.exit(1)})()" || { $C logs --tail 60; exit 1; }
+          docker stats --no-stream --format 'RAM {{.Name}} {{.MemUsage}}'
+          docker inspect $($C ps -q) --format '{{.Name}} restarts={{.RestartCount}} oom={{.State.OOMKilled}}'
+          $C logs --tail 15 worker cron
